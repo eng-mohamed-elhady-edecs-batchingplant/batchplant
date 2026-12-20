@@ -1,0 +1,27 @@
+name: Dashboard availability
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check public dashboard and data
+        run: |
+          python3 - <<'PY'
+          import json
+          import urllib.request
+          base = 'https://eng-mohamed-elhady-edecs-batchingplant.github.io/batchplant/'
+          with urllib.request.urlopen(base, timeout=30) as response:
+              page = response.read().decode('utf-8')
+          if 'Batching Plants Projects Dashboard' not in page:
+              raise SystemExit('Dashboard page is missing expected content')
+          with urllib.request.urlopen(base + 'dashboard-data.json', timeout=30) as response:
+              data = json.load(response)
+          if not data.get('updated') or not all(code in data.get('projects', {}) for code in ('CON-01', 'CON-02')):
+              raise SystemExit('Dashboard data is incomplete')
+          print('Dashboard and project data are available.')
+          PY

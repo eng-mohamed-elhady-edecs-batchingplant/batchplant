@@ -382,4 +382,57 @@ async function loadPrivate(){return;
 }
 $('refresh').onclick=load;setInterval(load,30000);load();
 
-</script></body></html>
+</script><script>(function installDashboardHelp(answer){
+  const style=document.createElement('style');
+  style.textContent='.dash-help{position:fixed;right:16px;bottom:16px;z-index:50;max-width:min(340px,calc(100vw - 32px));background:var(--panel,#fff);color:var(--ink,#17332b);border:1px solid #78968a;border-radius:14px;box-shadow:0 5px 20px #0003;padding:10px;font:inherit}.dash-help summary{cursor:pointer;font-weight:700}.dash-help form{display:flex;gap:6px;margin-top:10px}.dash-help input{min-width:0;flex:1;padding:8px;border:1px solid #78968a;border-radius:8px}.dash-help button{cursor:pointer;padding:7px;border-radius:8px}.dash-help p{white-space:pre-wrap;margin:8px 0}.dash-help .help-answer{line-height:1.5}';
+  document.head.append(style);
+  const box=document.createElement('details');box.className='dash-help';
+  box.innerHTML='<summary>Dashboard help</summary><p>Ask about production, averages, peak days or filters. Uses the current selection.</p><form><input aria-label="Your question" placeholder="Ask a question" required><button type="submit">Ask</button></form><p class="help-answer" aria-live="polite"></p>';
+  document.body.append(box);
+  box.querySelector('form').addEventListener('submit',e=>{
+    e.preventDefault();
+    const value=id=>document.getElementById(id)?.value||'';
+    const filters={project:value('project'),from:value('from'),to:value('to'),plant:value('plant'),mix:value('mixFilter'),pump:value('pump')};
+    filters.pump=filters.pump.toLowerCase().includes('without')?'Without pump':filters.pump.toLowerCase().includes('with')?'With pump':'all';
+    filters.plant=filters.plant.toLowerCase()==='bp1'?'BP-1':filters.plant.toLowerCase()==='bp2'?'BP-2':'all';
+    const input=box.querySelector('input');
+    box.querySelector('.help-answer').textContent=answer(input.value,typeof data==='undefined'?null:data,filters);
+    input.value='';
+  });
+})(function answerDashboardQuestion(question,snapshot,filters={}){
+  const q=String(question||'').toLowerCase();
+  if(/availability/.test(q))return 'Equipment availability is (working hours + standby hours) divided by observed hours. Missing observed hours make availability unknown.';
+  if(/rate|productivity/.test(q))return 'Equipment production rate is recorded volume divided by working hours. Loader volume represents shared project throughput.';
+  if(/risk|forecast|projection/.test(q))return 'Projections depend on historical production and assumptions. They are estimates and can change as new records arrive.';
+  if(/update|fresh|sync/.test(q))return 'The timestamp at the top shows the last published data update. Refresh to check for a newer version. Publishing requires the local sync laptop to be online.';
+  if(/filter|pump/.test(q)&&!/total|volume|average|peak|highest/.test(q))return 'Use the project, date, plant, design mix and pump controls above the charts. Some breakdowns are unavailable when the source does not record them together.';
+  if(!snapshot?.projects)return 'Dashboard data is not available yet.';
+  if(!/total|volume|production|average|peak|highest|days/.test(q))return 'Ask about total production, average production, peak day, equipment availability, filters or updates.';
+  const codes=filters.project&&filters.project!=='all'?[filters.project]:Object.keys(snapshot.projects);
+  const days=new Map();
+  const inRange=r=>(!filters.from||r.date>=filters.from)&&(!filters.to||r.date<=filters.to);
+  const mix=filters.mix||'all',plant=filters.plant||'all',pump=filters.pump||'all';
+  if(mix!=='all'&&(plant!=='all'||pump!=='all'))return 'The source does not reliably link design mix to plant and pump together. Select both plants and all pump types for mix totals.';
+  if(plant!=='all'&&pump!=='all')return 'The source does not reliably link plant to pump type. Select all plants or all pump types.';
+  for(const code of codes){
+    const p=snapshot.projects[code];if(!p)continue;
+    const rows=mix==='all'?p.production||[]:(p.mix_production||[]).filter(r=>r.mix===mix);
+    for(const r of rows.filter(inRange)){
+      const field=mix!=='all'?'volume_m3':plant==='BP-1'?'bp1':plant==='BP-2'?'bp2':pump==='With pump'?'withPump':pump==='Without pump'?'withoutPump':'total';
+      const value=r[field];
+      if(value==null||!Number.isFinite(Number(value)))continue;
+      days.set(r.date,(days.get(r.date)||0)+Number(value));
+    }
+  }
+  const producing=[...days].filter(([,v])=>v>0);
+  if(!producing.length)return 'No positive production records match the selected filters.';
+  const total=producing.reduce((s,[,v])=>s+v,0);
+  const fmt=v=>v.toLocaleString('en-GB',{maximumFractionDigits:1});
+  if(/peak|highest/.test(q)){
+    const [date,value]=producing.reduce((a,b)=>b[1]>a[1]?b:a);
+    return 'The highest producing day was '+date+' at '+fmt(value)+' m³ across the selected records.';
+  }
+  if(/average/.test(q))return 'Average production was '+fmt(total/producing.length)+' m³ per producing day across '+producing.length+' days.';
+  if(/days/.test(q))return 'There were '+producing.length+' producing days in the selected records.';
+  return 'Total concrete production was '+fmt(total)+' m³ across '+producing.length+' producing days for the selected filters.';
+});</script></body></html>

@@ -444,9 +444,20 @@ $('refresh').onclick=load;setInterval(load,30000);load();
  }).join('');
  const table=view.current.length?'<div class="viz-table"><table><thead><tr><th>Project</th><th>Material</th><th>Unit</th><th>As of</th><th>Opening</th><th>Received MTD</th><th>Consumed MTD</th><th>Stock</th><th>Basis</th></tr></thead><tbody>'+
   view.current.map(r=>'<tr>'+[r.project,r.material,r.unit,r.date,fmt(r.opening),fmt(r.received),fmt(r.consumed),fmt(r.stock),r.basis].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p>No inventory snapshot is available for this selection.</p>';
+ const checks=[];
+ for(const [project,p] of projects){
+  const latest=(p.warehouse?.reconciliation||[]).filter(s=>!to||s.date<=to).sort((a,b)=>a.date.localeCompare(b.date)).at(-1);
+  if(!latest||(from&&latest.date<from))continue;
+  for(const r of latest.rows){
+   if(choice!=='all'&&choice!==project+'|'+r.material+'|'+r.unit)continue;
+   checks.push([project,latest.date,r.material,r.unit,fmt(r.intake),fmt(r.inventoryReceived),fmt(r.delta),r.status]);
+  }
+ }
+ const reconciliation=checks.length?'<div class="viz-table"><table><thead><tr><th>Project</th><th>Through</th><th>Material</th><th>Unit</th><th>Intake sheet</th><th>Inventory received</th><th>Difference</th><th>Result</th></tr></thead><tbody>'+checks.map(r=>'<tr>'+r.map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p>No matching reconciliation snapshot for this selection.</p>';
  root.innerHTML=card('Warehouse filters',filters)+card('Warehouse '+(metric==='stock'?'closing stock':'intake')+' by month',
   '<p>Each month uses the latest available inventory snapshot. Units are shown separately. Receipt records fill months without snapshots. Partial date ranges require an earlier snapshot for a reliable intake difference.</p>'+(charts||'<p>No matching monthly records.</p>'))+
-  card('Latest available warehouse stock','<p>Stock is shown as of the recorded date at or before the selected end date. Physical counts take priority, followed by book closing and calculated balances. MTD means month to date.</p>'+table);
+  card('Latest available warehouse stock','<p>Stock is shown as of the recorded date at or before the selected end date. Physical counts take priority, followed by book closing and calculated balances. MTD means month to date.</p>'+table)+
+  card('Intake reconciliation','<p>Net received quantities through the inventory date are compared with the inventory sheet. Differences are intake minus inventory. A match is within 0.05 of the recorded unit. Material and unit mappings follow the supplied project sheets.</p>'+reconciliation);
  document.getElementById('warehouseMaterial').onchange=e=>{window.warehouseChoice=e.target.value;rerender()};
  document.getElementById('warehouseMetric').onchange=e=>{window.warehouseMetric=e.target.value;rerender()};
 };(function installDashboardHelp(answer){
@@ -468,6 +479,7 @@ $('refresh').onclick=load;setInterval(load,30000);load();
   });
 })(function answerDashboardQuestion(question,snapshot,filters={}){
   const q=String(question||'').toLowerCase();
+  if(/variability|variation|coefficient/.test(q))return 'Daily variability is the standard deviation of positive daily production divided by its average, times 100. A higher percentage means output varies more between producing days. Zero-production days are excluded.';
   if(/availability/.test(q))return 'Equipment availability is (working hours + standby hours) divided by observed hours. Missing observed hours make availability unknown.';
   if(/rate|productivity/.test(q))return 'Equipment production rate is recorded volume divided by working hours. Loader volume represents shared project throughput.';
   if(/risk|forecast|projection/.test(q))return 'Projections depend on historical production and assumptions. They are estimates and can change as new records arrive.';

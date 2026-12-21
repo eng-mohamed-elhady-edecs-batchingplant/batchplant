@@ -453,7 +453,8 @@ $('refresh').onclick=load;setInterval(load,30000);load();
  const fmt=v=>v==null?'—':Number(v).toLocaleString('en-GB',{maximumFractionDigits:2});
  let html='<details class="mat-panel"><summary style="cursor:pointer;font-weight:700">Warehouse receipts versus inventory reports</summary><p>Monthly receipts through each inventory report date. Differences flag records for checking.</p>';
  for(const [code,p] of projects){
-  const rows=(p.warehouse?.reconciliation||[]).filter(s=>(!from||s.date>=from)&&(!to||s.date<=to)).flatMap(s=>(s.rows||[]).map(r=>({...r,date:s.date})));
+  const state=window.materialFilters||{},normalize=v=>String(v||'').toUpperCase().replace(/\+/g,'PLUS').replace(/[^A-Z0-9]/g,'').replace(/^AGGREGATE([12])$/,'AGG$1');
+  const rows=(p.warehouse?.reconciliation||[]).filter(s=>(!from||s.date>=from)&&(!to||s.date<=to)&&(state.mode==='all'||!state.date||s.date.startsWith(String(state.date)))).flatMap(s=>(s.rows||[]).filter(r=>!state.material||state.material==='all'||normalize(r.material)===normalize(state.material.split('|')[0])).map(r=>({...r,date:s.date})));
   html+='<h3>'+esc(code)+'</h3><div style="overflow:auto"><table class="mat-table"><thead><tr><th>Report date</th><th>Material</th><th>Unit</th><th>Warehouse</th><th>Inventory received</th><th>Difference</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>'<tr>'+[r.date,r.material,r.unit,fmt(r.intake),fmt(r.inventoryReceived),fmt(r.delta),r.status].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
  }
  root.insertAdjacentHTML('beforeend',html+'</details>');

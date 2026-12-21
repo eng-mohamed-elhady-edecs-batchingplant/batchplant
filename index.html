@@ -410,8 +410,8 @@ $('refresh').onclick=load;setInterval(load,30000);load();
  root=root||document.getElementById('view');if(!root)return;
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const fmt=n=>n==null?'—':Number(n).toLocaleString('en-GB',{maximumFractionDigits:2});
- let html='<section class="mat-panel"><h2>Design versus consumption</h2><p>Theoretical consumption is mix volume × the design quantity per m³. Actual consumption comes from the daily production report. Differences use only days with complete production, design and consumption records. Water uses the report’s Total Water column for the design comparison.</p>';
- if(mix!=='all'||plant!=='all'||pump!=='all'){root.insertAdjacentHTML('beforeend',html+'<p>Select all mixes, plants and pump types for project-wide comparison.</p></section>');return}
+ let html='<section class="mat-panel"><h2>Design versus consumption</h2>';
+ if(mix!=='all'||plant!=='all'||pump!=='all'){root.insertAdjacentHTML('beforeend',html+'</section>');return}
  for(const [code,p] of projects){
   const scope=designProductionScope(p,from,to),inRange=d=>(!scope.from||d>=scope.from)&&(!scope.to||d<=scope.to);
   const actual=new Map((p.consumption||[]).filter(r=>inRange(r.date)).map(r=>[r.date,r]));
@@ -419,9 +419,7 @@ $('refresh').onclick=load;setInterval(load,30000);load();
   for(const r of p.mix_production||[])if(inRange(r.date)&&r.volume_m3>0){const a=daily.get(r.date)||[];a.push(r);daily.set(r.date,a)}
   const names=['Cement','Sand','Aggregate 1','Aggregate 2','HPS','HPS+','WPL','CN','Slurry','Silica','Steel fiber','Polymer fiber','Regular fiber','Water','Ice'];
   const receipts=warehouseMaterialRows([[code,p]],scope.from,scope.to).reduce((a,r)=>(a.set(r.name,r.totalIntake),a),new Map());
-  const productionDays=[...totals].filter(([d,v])=>inRange(d)&&v>0).length;
-  const unmapped=[...new Set([...daily.values()].flat().filter(r=>!resolveDesignRecipe(r.mix,recipes?.[code]?.recipes||[])).map(r=>r.mix))];
-  html+='<h3>'+esc(code)+'</h3><p>Reference '+esc(scope.from||'start')+' to '+esc(scope.to||'latest')+' · '+productionDays+' producing days</p>'+(unmapped.length?'<p>Mixes without a matching design are excluded from theoretical comparisons: '+unmapped.map(esc).join(', ')+'.</p>':'')+'<div style="overflow:auto"><table class="mat-table"><thead><tr><th>Material</th><th>Unit</th><th>Received total</th><th>Theoretically consumed</th><th>Actual consumed total</th><th>Actual on compared days</th><th>Difference (actual − theoretical)</th><th>Days compared</th></tr></thead><tbody>';
+  html+='<h3>'+esc(code)+'</h3><div style="overflow:auto"><table class="mat-table"><thead><tr><th>Material</th><th>Unit</th><th>Received total</th><th>Theoretically consumed</th><th>Actual consumed total</th><th>Actual on compared days</th><th>Difference (actual − theoretical)</th><th>Days compared</th></tr></thead><tbody>';
   for(const name of names){
    const [unit,field]=materialMeasure(name);
    const alternate={'HPS':'hps_kg','HPS+':'hps_plus_kg',WPL:'wpl_kg',CN:'cn_kg',Sand:'sand_t','Aggregate 1':'agg1_t','Aggregate 2':'agg2_t'}[name];
@@ -598,20 +596,24 @@ $('refresh').onclick=load;setInterval(load,30000);load();
  const root=document.getElementById('view');if(!root)return;
  const dates=projects.flatMap(([,p])=>[...(p.production||[]).filter(r=>r.total>0),...(p.mix_production||[]).filter(r=>r.volume_m3>0),...(p.consumption||[]).filter(r=>r.date),...(p.warehouse?.deliveries||[]),...(p.warehouse?.snapshots||[])]);
  const valid=dates.map(r=>r.date).filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
- const months=[...new Set(valid.map(d=>d.slice(0,7)))].sort().reverse();
- let selected=window.designConsumptionPeriod||'all';if(selected!=='all'&&!months.includes(selected))selected='all';
- root.insertAdjacentHTML('beforeend','<section class="mat-panel"><label>Design versus consumption period <select id="designConsumptionPeriod"><option value="all">Whole project timeline</option>'+months.map(m=>'<option value="'+m+'"'+(m===selected?' selected':'')+'>'+m+'</option>').join('')+'</select></label></section><div id="designConsumptionBody"></div>');
+ const first=valid[0]?.slice(0,7)||'',last=valid.at(-1)?.slice(0,7)||'';
+ const selected=window.designConsumptionRange||{from:first,to:last};
+ root.insertAdjacentHTML('beforeend','<section class="mat-panel"><div class="mat-filters"><label>Design versus consumption · From month<input id="designConsumptionFrom" type="month" value="'+selected.from+'"></label><label>To month<input id="designConsumptionTo" type="month" value="'+selected.to+'"></label></div></section><div id="designConsumptionBody"></div>');
  const body=document.getElementById('designConsumptionBody');
+ const startInput=document.getElementById('designConsumptionFrom'),endInput=document.getElementById('designConsumptionTo');
  const draw=()=>{
+  const startMonth=startInput.value,endMonth=endInput.value;
+  const validMonth=m=>/^\d{4}-(0[1-9]|1[0-2])$/.test(m);
+  endInput.setCustomValidity('');
+  if(!validMonth(startMonth)||!validMonth(endMonth))return;
+  if(startMonth>endMonth){endInput.setCustomValidity('To month must be on or after From month.');endInput.reportValidity();return}
+  window.designConsumptionRange={from:startMonth,to:endMonth};
   body.innerHTML='';
-  let start=valid[0]||'',end=valid.at(-1)||'';
-  if(selected!=='all'){
-   const [year,month]=selected.split('-').map(Number);
-   start=selected+'-01';end=selected+'-'+String(new Date(Date.UTC(year,month,0)).getUTCDate()).padStart(2,'0');
-  }
+  const [year,month]=endMonth.split('-').map(Number);
+  const start=startMonth+'-01',end=endMonth+'-'+String(new Date(Date.UTC(year,month,0)).getUTCDate()).padStart(2,'0');
   renderSourceComparisonData(projects,recipes,mix,plant,pump,start,end,body);
  };
- document.getElementById('designConsumptionPeriod').onchange=e=>{selected=e.target.value;window.designConsumptionPeriod=selected;draw()};
+ startInput.onchange=draw;endInput.onchange=draw;
  draw();
 };;window.mountMaterialDensities=function mountMaterialDensities(projects,recipes,from='',to=''){
  const root=document.getElementById('view');if(!root)return;

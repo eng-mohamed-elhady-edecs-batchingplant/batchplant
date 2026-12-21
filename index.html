@@ -405,14 +405,14 @@ async function loadPrivate(){return;
 }
 $('refresh').onclick=load;setInterval(load,30000);load();
 
-</script><script>function warehouseRows(projects,from='',to='',grain='month') {
+</script><script>function warehouseMaterialRows(projects,from='',to='',grain='month'){
  const aliases={CEMENT:'Cement',SAND:'Sand',AGG1:'Aggregate 1',AGGREGATE1:'Aggregate 1',AGG2:'Aggregate 2',AGGREGATE2:'Aggregate 2',HPS:'HPS',HPSPLUS:'HPS+',WPL:'WPL',CN:'CN',SLURRY:'Slurry',SILICA:'Silica',SILICAFUME:'Silica fume',WATER:'Water',STEELFIBER:'Steel fiber',ICE:'Ice',ADDITIVES:'Additives'};
  const name=n=>aliases[String(n).toUpperCase().replace(/\+/g,'PLUS').replace(/[^A-Z0-9]/g,'')]||String(n).trim();
  const unit=u=>({l:'L',litre:'L',litres:'L',liter:'L',liters:'L',ton:'t',tons:'t',tonne:'t',tonnes:'t',t:'t',m3:'m³','m³':'m³',kg:'kg'}[String(u).toLowerCase()]||String(u||'unconfirmed'));
  const fields={cement_t:['Cement','t'],sand_m3:['Sand','m³'],agg1_m3:['Aggregate 1','m³'],agg2_m3:['Aggregate 2','m³'],hps_l:['HPS','L'],hps_plus_l:['HPS+','L'],wpl_l:['WPL','L'],cn_l:['CN','L'],slurry_l:['Slurry','L'],silica_l:['Silica','L'],water_m3:['Water','m³'],ice_kg:['Ice','kg'],steel_fiber_t:['Steel fiber','t']};
  const result=[];
  for(const [project,p] of projects){
-  const map=new Map(), get=(n,u)=>{n=name(n);u=unit(u);const key=project+'|'+n+'|'+u;if(!map.has(key))map.set(key,{key,project,name:n,unit:u,intake:[],used:[],snap:[]});return map.get(key)};
+  const map=new Map(),get=(n,u)=>{n=name(n);u=unit(u);const key=project+'|'+n+'|'+u;if(!map.has(key))map.set(key,{key,project,name:n,unit:u,intake:[],used:[],snap:[]});return map.get(key)};
   for(const d of p.warehouse?.deliveries||[])if(d.date&&Number.isFinite(d.quantity))get(d.material,d.unit).intake.push({date:d.date,value:d.quantity});
   for(const s of p.warehouse?.snapshots||[])for(const m of s.materials||[])get(m.material,m.unit).snap.push({...m,date:s.date});
   for(const r of p.consumption||[]){if(!r.date)continue;for(const [field,[n,u]] of Object.entries(fields))if(r[field]!=null&&Number.isFinite(Number(r[field])))get(n,u).used.push({date:r.date,value:Number(r[field])});}
@@ -420,31 +420,67 @@ $('refresh').onclick=load;setInterval(load,30000);load();
   for(const row of map.values()){
    row.snap.sort((a,b)=>a.date.localeCompare(b.date));
    const latest=row.snap.filter(s=>!to||s.date<=to).at(-1);row.stock=latest?.stock??null;row.stockDate=latest?.date||'';row.basis=latest?.basis||'';
-   const buckets=new Map(), bucket=d=>{const key=grain==='day'?d:d.slice(0,7);if(!buckets.has(key))buckets.set(key,{period:key,intake:null,used:null});return buckets.get(key)};
+   const buckets=new Map(),bucket=d=>{const key=grain==='day'?d:d.slice(0,7);if(!buckets.has(key))buckets.set(key,{period:key,intake:null,used:null});return buckets.get(key)};
    let intake=0,used=0,hasIntake=false,hasUsed=false,monthlyOnly=0;
    for(const d of row.intake.filter(x=>inRange(x.date))){intake+=d.value;hasIntake=true;const b=bucket(d.date);b.intake=(b.intake??0)+d.value;}
-   const snapMonths=new Map();for(const s of row.snap)snapMonths.set(s.date.slice(0,7),s);
-   for(const [month,s] of snapMonths){
+   const months=new Map();for(const s of row.snap)months.set(s.date.slice(0,7),s);
+   for(const [month,s] of months){
     if(row.intake.some(d=>d.date.slice(0,7)===month)||s.received==null||!Number.isFinite(Number(s.received)))continue;
-    const start=month+'-01';if((from&&from>start)||(to&&s.date>to))continue;
+    if((from&&from>month+'-01')||(to&&s.date>to))continue;
     const q=Number(s.received);intake+=q;hasIntake=true;monthlyOnly++;
     if(grain!=='day'){const b=bucket(s.date);b.intake=(b.intake??0)+q;}
    }
    for(const d of row.used.filter(x=>inRange(x.date))){used+=d.value;hasUsed=true;const b=bucket(d.date);b.used=(b.used??0)+d.value;}
    row.totalIntake=hasIntake?intake:null;row.totalUsed=hasUsed?used:null;row.monthlyOnly=monthlyOnly;
    row.series=[...buckets.values()].sort((a,b)=>a.period.localeCompare(b.period));
-   row.covered=row.totalIntake!==null||row.totalUsed!==null&&Math.abs(row.totalUsed)>0||row.stock!==null;
-   if(row.covered)result.push(row);
+   if(hasIntake||Math.abs(used)>0||row.stock!==null)result.push(row);
   }
  }
  return result.sort((a,b)=>a.project.localeCompare(b.project)||a.name.localeCompare(b.name)||a.unit.localeCompare(b.unit));
-};
-function mountMaterials(projects,globalFrom='',globalTo='',calculate,rerender){
+};window.warehouseView=function warehouseView(projects,from='',to='',selected='all'){
+ const current=[],monthly=new Map(),stockMonthly=new Map();
+ const add=(month,unit,quantity,project,material,target=monthly)=>{
+  if(quantity==null||(selected!=='all'&&selected!==project+'|'+material+'|'+unit))return;
+  if(unit.includes('unconfirmed'))unit+=' · '+material;
+  const key=month+'|'+unit,old=target.get(key)||{month,unit,quantity:0};
+  old.quantity+=quantity;target.set(key,old);
+ };
+ for(const [project,entry] of projects){
+  const w=entry.warehouse||{},snapshots=(w.snapshots||[]).filter(s=>!to||s.date<=to).sort((a,b)=>a.date.localeCompare(b.date));
+  const latest=snapshots.at(-1);
+  if(latest)for(const m of latest.materials){
+   const key=project+'|'+m.material+'|'+m.unit;
+   if(selected==='all'||selected===key)current.push({...m,project,date:latest.date,key});
+  }
+  const months=new Map();
+  for(const s of snapshots)months.set(s.date.slice(0,7),s);
+  for(const [month,last] of months){
+   if(from&&last.date<from)continue;
+   if((from&&month<from.slice(0,7))||(to&&month>to.slice(0,7)))continue;
+   for(const m of last.materials)add(month,m.unit,m.stock,project,m.material,stockMonthly);
+   if(from&&from.slice(0,7)===month&&from.slice(8)!=='01'){
+    const prior=snapshots.filter(s=>s.date.slice(0,7)===month&&s.date<from).at(-1);
+    if(!prior)continue;
+    for(const m of last.materials){
+     const p=prior.materials.find(x=>x.material===m.material&&x.unit===m.unit);
+     if(p?.received!=null&&m.received!=null)add(month,m.unit,m.received-p.received,project,m.material);
+    }
+   }else for(const m of last.materials)add(month,m.unit,m.received,project,m.material);
+  }
+  for(const d of w.deliveries||[]){
+   const month=d.date.slice(0,7);
+   if(months.has(month)||(from&&d.date<from)||(to&&d.date>to))continue;
+   add(month,d.unit,d.quantity,project,d.material);
+  }
+ }
+ const sort=(a,b)=>a.month.localeCompare(b.month)||a.unit.localeCompare(b.unit);
+ return {current,monthly:[...monthly.values()].sort(sort),stockMonthly:[...stockMonthly.values()].sort(sort)};
+};window.mountWarehouse=function mountMaterials(projects,globalFrom='',globalTo='',calculate,rerender){
  const root=document.getElementById('view');
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const fmt=v=>v==null?'—':Number(v).toLocaleString('en-GB',{maximumFractionDigits:2});
  const state=window.materialFilters||(window.materialFilters={mode:'all',date:'',material:'all'});
- const all=warehouseRows(projects,globalFrom,globalTo,'month');
+ const all=warehouseMaterialRows(projects,globalFrom,globalTo,'month');
  const choices=[...new Set(all.map(r=>r.name+'|'+r.unit))].sort();
  if(!choices.includes(state.material))state.material='all';
  let latest='';for(const [,p] of projects){for(const r of p.consumption||[])if(r.date>latest)latest=r.date;for(const r of p.warehouse?.deliveries||[])if(r.date>latest)latest=r.date;for(const r of p.warehouse?.snapshots||[])if(r.date>latest)latest=r.date;}
@@ -457,12 +493,12 @@ function mountMaterials(projects,globalFrom='',globalTo='',calculate,rerender){
   from=from&&from>start?from:start;to=to&&to<end?to:end;
  }
  const grain=state.mode==='month'||state.mode==='day'?'day':'month';
- const rows=warehouseRows(projects,from,to,grain).filter(r=>state.material==='all'||r.name+'|'+r.unit===state.material);
+ const rows=warehouseMaterialRows(projects,from,to,grain).filter(r=>state.material==='all'||r.name+'|'+r.unit===state.material);
  const opts=(a,v)=>a.map(([k,l])=>'<option value="'+esc(k)+'"'+(k===v?' selected':'')+'>'+esc(l)+'</option>').join('');
  const dateInput=state.mode==='all'?'':'<label>Selected '+esc(state.mode)+'<input id="materialDate" type="'+(state.mode==='year'?'number':state.mode==='month'?'month':'date')+'" value="'+esc(state.date)+'"'+(state.mode==='year'?' min="1900" max="2100"':'')+'></label>';
  const filters='<section class="mat-panel"><div class="mat-kicker">WAREHOUSE ANALYTICS</div><h2>Materials &amp; stock</h2><p>Project-to-date totals are shown by default. Choose a period or material to focus the analysis.</p><div class="mat-filters"><label>Period<select id="materialMode">'+opts([['all','Entire project'],['day','Day'],['month','Month'],['year','Year']],state.mode)+'</select></label>'+dateInput+'<label>Material<select id="materialChoice">'+opts([['all','All materials'],...choices.map(k=>[k,k.replace('|',' · ')])],state.material)+'</select></label></div></section>';
  const table='<div class="mat-scroll"><table class="mat-table"><thead><tr><th>Project</th><th>Material</th><th>Unit</th><th>Intake</th><th>Consumption</th><th>Latest stock</th><th>Stock date</th></tr></thead><tbody>'+rows.map(r=>'<tr>'+[r.project,r.name,r.unit,fmt(r.totalIntake),fmt(r.totalUsed),fmt(r.stock),r.stockDate||'—'].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
- const summary='<section class="mat-panel"><h2>Material balance summary</h2><p>Each quantity retains its own unit. Stock is the latest recorded balance through the selected end date.</p>'+table+'</section>';
+ const summary='<section class="mat-panel"><h2>Material balance summary</h2><p>Quantities retain their recorded units. Stock is the latest recorded balance through the selected end date. A dash means no matching record.</p>'+table+'</section>';
  const chart=r=>{const max=Math.max(1,...r.series.flatMap(b=>[Math.abs(b.intake||0),Math.abs(b.used||0)]));
   const bar=(v,cls)=>'<div class="mat-barline"><span class="mat-track"><i class="'+cls+(v<0?' negative':'')+'" style="width:'+Math.abs(v||0)/max*100+'%"></i></span><b>'+fmt(v)+'</b></div>';
   return '<section class="mat-panel mat-chart"><div class="mat-kicker">'+esc(r.project)+' · '+esc(r.unit)+'</div><h3>'+esc(r.name)+'</h3><div class="mat-stats"><span>Intake <b>'+fmt(r.totalIntake)+' '+esc(r.unit)+'</b></span><span>Consumed <b>'+fmt(r.totalUsed)+' '+esc(r.unit)+'</b></span></div><div class="mat-legend"><span><i class="in"></i> Intake</span><span><i class="out"></i> Consumption</span></div><div class="mat-charthead"><span>'+(grain==='day'?'Date':'Month')+'</span><span>Quantity ('+esc(r.unit)+') · scale 0–'+fmt(max)+'</span></div>'+(r.series.length?r.series.map(b=>'<div class="mat-row"><span>'+esc(b.period)+'</span><div>'+bar(b.intake,'in')+bar(b.used,'out')+'</div></div>').join(''):'<p>No dated records in this period.</p>')+(r.monthlyOnly?'<p class="mat-note">Some intake is available only as monthly inventory snapshots'+(grain==='day'?' and is excluded from the daily chart':'')+'.</p>':'')+(r.stockDate?'<p class="mat-note">Stock '+fmt(r.stock)+' '+esc(r.unit)+' · '+esc(r.stockDate)+' · '+esc(r.basis)+'</p>':'')+'</section>';
@@ -471,9 +507,7 @@ function mountMaterials(projects,globalFrom='',globalTo='',calculate,rerender){
  document.getElementById('materialMode').onchange=e=>{state.mode=e.target.value;state.date='';rerender()};
  document.getElementById('materialChoice').onchange=e=>{state.material=e.target.value;rerender()};
  const input=document.getElementById('materialDate');if(input)input.onchange=e=>{state.date=e.target.value;rerender()};
-};
-window.warehouseView=warehouseRows;window.mountWarehouse=mountMaterials;
-(function installDashboardHelp(answer){
+};(function installDashboardHelp(answer){
   const style=document.createElement('style');
   style.textContent='.dash-help{position:fixed;right:16px;bottom:16px;z-index:50;max-width:min(340px,calc(100vw - 32px));background:var(--panel,#fff);color:var(--ink,#17332b);border:1px solid #78968a;border-radius:14px;box-shadow:0 5px 20px #0003;padding:10px;font:inherit}.dash-help summary{cursor:pointer;font-weight:700}.dash-help form{display:flex;gap:6px;margin-top:10px}.dash-help input{min-width:0;flex:1;padding:8px;border:1px solid #78968a;border-radius:8px}.dash-help button{cursor:pointer;padding:7px;border-radius:8px}.dash-help p{white-space:pre-wrap;margin:8px 0}.dash-help .help-answer{line-height:1.5}';
   document.head.append(style);

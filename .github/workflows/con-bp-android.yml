@@ -127,7 +127,7 @@ jobs:
               }
           }
           EOF
-          .icon-venv/bin/python - <<'PY'
+          ../.icon-venv/bin/python - <<'PY'
           from PIL import Image
           from pathlib import Path
           image = Image.open('../exec-7c96d1f9-59fd-4932-bc57-487d8c020bbf.png').convert('RGB')

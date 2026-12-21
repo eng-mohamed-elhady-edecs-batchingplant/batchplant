@@ -433,14 +433,15 @@ $('refresh').onclick=load;setInterval(load,30000);load();
  let html='<section class="mat-panel"><h2>Cement intake and production check</h2><p>Warehouse grades are recorded separately. Cement consumption is reported as one total. Design estimates use each matched mix recipe.</p>';
  for(const [code,p] of projects){
   const grades=new Map(),months=new Map();
-  const bucket=d=>{const k=d.slice(0,7);if(!months.has(k))months.set(k,{volume:0,matched:0,estimated:0,actual:null});return months.get(k)};
+  const bucket=d=>{const k=d.slice(0,7);if(!months.has(k))months.set(k,{volume:0,mixVolume:0,intake:0,matched:0,estimated:0,actual:null});return months.get(k)};
   for(const d of p.warehouse?.deliveries||[])if(d.material==='Cement'&&d.unit==='t'&&d.quantity>0&&inRange(d.date)){
-   const g=d.cementGrade||'Unspecified grade';grades.set(g,(grades.get(g)||0)+Number(d.quantity));bucket(d.date);
+   const g=d.cementGrade||'Unspecified grade';grades.set(g,(grades.get(g)||0)+Number(d.quantity));bucket(d.date).intake+=Number(d.quantity);
   }
   for(const r of p.consumption||[])if(inRange(r.date)&&r.cement_t!=null){const b=bucket(r.date);b.actual=(b.actual??0)+Number(r.cement_t)}
+  for(const r of p.production||[])if(inRange(r.date)&&r.total>0)bucket(r.date).volume+=Number(r.total);
   const designTypes=new Map();
   for(const r of p.mix_production||[])if(inRange(r.date)&&r.volume_m3>0){
-   const b=bucket(r.date);b.volume+=Number(r.volume_m3);
+   const b=bucket(r.date);b.mixVolume+=Number(r.volume_m3);
    const recipe=resolveDesignRecipe(r.mix,recipes?.[code]?.recipes||[]),cement=recipe?.materials.find(m=>m.material==='Cement');
    if(!cement||cement.unit!=='kg')continue;
    const q=cement.quantity*Number(r.volume_m3)/1000;b.matched+=Number(r.volume_m3);b.estimated+=q;
@@ -450,10 +451,11 @@ $('refresh').onclick=load;setInterval(load,30000);load();
   html+='<div style="overflow:auto"><table class="mat-table"><thead><tr><th>Source</th><th>Grade / type</th><th>Tonnes</th></tr></thead><tbody>';
   for(const [g,q] of grades)html+='<tr><td>Warehouse received</td><td>'+esc(g)+'</td><td>'+fmt(q)+'</td></tr>';
   for(const [g,q] of designTypes)html+='<tr><td>Matched design estimate</td><td>'+esc(g)+'</td><td>'+fmt(q)+'</td></tr>';
-  html+='</tbody></table></div><div style="overflow:auto"><table class="mat-table"><thead><tr><th>Month</th><th>Production m³</th><th>Matched m³</th><th>Design cement t</th><th>Recorded cement t</th><th>Recorded − design t</th></tr></thead><tbody>';
+  const totals=[...months.values()].reduce((a,b)=>({volume:a.volume+b.volume,intake:a.intake+b.intake,actual:a.actual+(b.actual??0),known:a.known||b.actual!=null}),{volume:0,intake:0,actual:0,known:false});
+  html+='</tbody></table></div><p><b>Period totals</b> · Received '+fmt(totals.intake)+' t → Concrete '+fmt(totals.volume)+' m³ → Recorded cement '+(totals.known?fmt(totals.actual)+' t':'—')+'</p><div style="overflow:auto"><table class="mat-table"><thead><tr><th>Month</th><th>Received t</th><th>Production m³</th><th>Matched m³</th><th>Design cement t</th><th>Recorded cement t</th><th>Recorded − design t</th></tr></thead><tbody>';
   for(const [month,b] of [...months].sort(([a],[b])=>a.localeCompare(b))){
-   const complete=b.volume>0&&Math.abs(b.volume-b.matched)<0.05;
-   html+='<tr>'+[month,fmt(b.volume),fmt(b.matched),b.matched>0?fmt(b.estimated):'—',fmt(b.actual),complete&&b.actual!=null?fmt(b.actual-b.estimated):'—'].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>';
+   const complete=b.volume>0&&Math.abs(b.volume-b.matched)<0.05&&Math.abs(b.volume-b.mixVolume)<0.05;
+   html+='<tr>'+[month,fmt(b.intake),fmt(b.volume),fmt(b.matched),b.matched>0?fmt(b.estimated):'—',fmt(b.actual),complete&&b.actual!=null?fmt(b.actual-b.estimated):'—'].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>';
   }
   html+='</tbody></table></div><p>Differences require complete design coverage. Unspecified grades remain unclassified.</p>';
  }

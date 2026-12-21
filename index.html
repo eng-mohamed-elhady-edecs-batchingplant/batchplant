@@ -433,7 +433,10 @@ $('refresh').onclick=load;setInterval(load,30000);load();
    for(const d of row.used.filter(x=>inRange(x.date))){used+=d.value;hasUsed=true;const b=bucket(d.date);b.used=(b.used??0)+d.value;}
    row.totalIntake=hasIntake?intake:null;row.totalUsed=hasUsed?used:null;row.monthlyOnly=monthlyOnly;
    row.series=[...buckets.values()].sort((a,b)=>a.period.localeCompare(b.period));
-   if(hasIntake||Math.abs(used)>0||row.stock!==null)result.push(row);
+   // Generic inventory group headings cannot be assigned to a named material.
+   // Keep the source records intact while displaying only individual materials.
+   const generic=/^(additives?|admixtures?|مواد مضافه|المضافات)$/i.test(row.name.trim().replace(/ة/g,'ه'));
+   if(!generic&&(hasIntake||Math.abs(used)>0||row.stock!==null))result.push(row);
   }
  }
  return result.sort((a,b)=>a.project.localeCompare(b.project)||a.name.localeCompare(b.name)||a.unit.localeCompare(b.unit));

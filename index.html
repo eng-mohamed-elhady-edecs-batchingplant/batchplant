@@ -411,7 +411,7 @@ $('refresh').onclick=load;setInterval(load,30000);load();
   Sand:['m³','sand_m3',1,null],
   'Aggregate 1':['m³','agg1_m3',1,null],
   'Aggregate 2':['m³','agg2_m3',1,null],
-  Water:['m³','water_m3',1,0.001],
+  Water:['m³','total_water_m3',1,0.001],
   HPS:['L','hps_l',1,null],
   'HPS+':['L','hps_plus_l',1,null],
   WPL:['L','wpl_l',1,1],
@@ -421,7 +421,7 @@ $('refresh').onclick=load;setInterval(load,30000);load();
   'Steel fiber':['t','steel_fiber_t',1,0.001],
   'Polymer fiber':['kg','polymer_fiber_kg',1,1],
   'Regular fiber':['kg','regular_fiber_kg',1,1],
-  Ice:['kg','ice_kg',1,1]
+  Ice:['blocks','ice_kg',1,0.05]
  };
  return measures[name]||null;
 };function materialDensity(name,project,design){
@@ -552,7 +552,7 @@ $('refresh').onclick=load;setInterval(load,30000);load();
  const root=document.getElementById('view');if(!root)return;
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const fmt=n=>n==null?'—':Number(n).toLocaleString('en-GB',{maximumFractionDigits:2});
- let html='<section class="mat-panel"><h2>Design versus consumption</h2><p>Theoretical consumption is mix volume × the design quantity per m³. Actual consumption comes from the daily production report. Differences use only days with complete production, design and consumption records.</p>';
+ let html='<section class="mat-panel"><h2>Design versus consumption</h2><p>Theoretical consumption is mix volume × the design quantity per m³. Actual consumption comes from the daily production report. Differences use only days with complete production, design and consumption records. Water uses the report’s Total Water column for the design comparison.</p>';
  if(mix!=='all'||plant!=='all'||pump!=='all'){root.insertAdjacentHTML('beforeend',html+'<p>Select all mixes, plants and pump types for project-wide comparison.</p></section>');return}
  for(const [code,p] of projects){
   const scope=designProductionScope(p,from,to),inRange=d=>(!scope.from||d>=scope.from)&&(!scope.to||d<=scope.to);

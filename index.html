@@ -96,12 +96,13 @@ function lineChart(items,unit='m³'){
  '<path d="'+path+'" stroke="#b28b3d" stroke-width="2.5" fill="none"/>'+dots+'</svg>';
 }
 function pieChart(rows){
+ const pieColor=i=>i<colors.length?colors[i]:'hsl('+((i*137.508)%360)+' 55% 48%)';
  const map=new Map();for(const r of rows||[])if(r.volume_m3>0)map.set(r.mix,(map.get(r.mix)||0)+Number(r.volume_m3));
  let entries=[...map].sort((a,b)=>b[1]-a[1]);if(!entries.length)return '<p>No mapped mix volumes.</p>';
- if(entries.length>7)entries=[...entries.slice(0,7),['Other',entries.slice(7).reduce((s,x)=>s+x[1],0)]];
+
  const total=entries.reduce((s,x)=>s+x[1],0);let offset=0;
- const slices=entries.map(([k,v],i)=>{const pct=v/total*100,a='<circle cx="50" cy="50" r="37" fill="none" stroke="'+colors[i]+'" stroke-width="20" pathLength="100" stroke-dasharray="'+pct+' '+(100-pct)+'" stroke-dashoffset="'+(-offset)+'" transform="rotate(-90 50 50)"/>';offset+=pct;return a}).join('');
- return '<div class="viz-pie"><svg viewBox="0 0 100 100" role="img" aria-label="Concrete mix share"><defs><pattern id="pie-grid" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M10 0 H0 V10" fill="none" stroke="#829b96" stroke-opacity=".24" stroke-width=".6"/></pattern></defs><rect width="100" height="100" fill="url(#pie-grid)"/>'+slices+'</svg><div><strong>Mix · share of volume (%)</strong>'+entries.map(([k,v],i)=>'<div><i style="background:'+colors[i]+'"></i> '+esc(k)+' · '+fmt(v/total*100)+'% · '+fmt(v)+' m³</div>').join('')+'</div></div>';
+ const slices=entries.map(([k,v],i)=>{const pct=v/total*100,a='<circle cx="50" cy="50" r="37" fill="none" stroke="'+pieColor(i)+'" stroke-width="20" pathLength="100" stroke-dasharray="'+pct+' '+(100-pct)+'" stroke-dashoffset="'+(-offset)+'" transform="rotate(-90 50 50)"/>';offset+=pct;return a}).join('');
+ return '<div class="viz-pie"><svg viewBox="0 0 100 100" role="img" aria-label="Concrete mix share"><defs><pattern id="pie-grid" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M10 0 H0 V10" fill="none" stroke="#829b96" stroke-opacity=".24" stroke-width=".6"/></pattern></defs><rect width="100" height="100" fill="url(#pie-grid)"/>'+slices+'</svg><div><strong>Mix · share of volume (%)</strong>'+entries.map(([k,v],i)=>'<div><i style="background:'+pieColor(i)+'"></i> '+esc(k)+' · '+fmt(v/total*100)+'% · '+fmt(v)+' m³</div>').join('')+'</div></div>';
 }
 function fleetView(fleet){
  if(!fleet?.units?.length)return '<p>No active equipment recorded for the latest month.</p>';
@@ -405,7 +406,50 @@ async function loadPrivate(){return;
 }
 $('refresh').onclick=load;setInterval(load,30000);load();
 
-</script><script>function materialMeasure(name){
+</script><script>function renderSourceComparisonData(projects,recipes,mix,plant,pump,from='',to='',root=null){
+ root=root||document.getElementById('view');if(!root)return;
+ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const fmt=n=>n==null?'—':Number(n).toLocaleString('en-GB',{maximumFractionDigits:2});
+ let html='<section class="mat-panel"><h2>Design versus consumption</h2><p>Theoretical consumption is mix volume × the design quantity per m³. Actual consumption comes from the daily production report. Differences use only days with complete production, design and consumption records. Water uses the report’s Total Water column for the design comparison.</p>';
+ if(mix!=='all'||plant!=='all'||pump!=='all'){root.insertAdjacentHTML('beforeend',html+'<p>Select all mixes, plants and pump types for project-wide comparison.</p></section>');return}
+ for(const [code,p] of projects){
+  const scope=designProductionScope(p,from,to),inRange=d=>(!scope.from||d>=scope.from)&&(!scope.to||d<=scope.to);
+  const actual=new Map((p.consumption||[]).filter(r=>inRange(r.date)).map(r=>[r.date,r]));
+  const totals=new Map((p.production||[]).map(r=>[r.date,Number(r.total)])),daily=new Map();
+  for(const r of p.mix_production||[])if(inRange(r.date)&&r.volume_m3>0){const a=daily.get(r.date)||[];a.push(r);daily.set(r.date,a)}
+  const names=['Cement','Sand','Aggregate 1','Aggregate 2','HPS','HPS+','WPL','CN','Slurry','Silica','Steel fiber','Polymer fiber','Regular fiber','Water','Ice'];
+  const receipts=warehouseMaterialRows([[code,p]],scope.from,scope.to).reduce((a,r)=>(a.set(r.name,r.totalIntake),a),new Map());
+  html+='<h3>'+esc(code)+'</h3><p>Reference '+esc(scope.from||'start')+' to '+esc(scope.to||'latest')+'</p><div style="overflow:auto"><table class="mat-table"><thead><tr><th>Material</th><th>Unit</th><th>Received total</th><th>Theoretically consumed</th><th>Actual consumed total</th><th>Actual on compared days</th><th>Difference (actual − theoretical)</th><th>Days compared</th></tr></thead><tbody>';
+  for(const name of names){
+   const [unit,field]=materialMeasure(name);
+   const alternate={'HPS':'hps_kg','HPS+':'hps_plus_kg',WPL:'wpl_kg',CN:'cn_kg',Sand:'sand_t','Aggregate 1':'agg1_t','Aggregate 2':'agg2_t'}[name];
+   const density=materialDensity(name,p,recipes?.[code]);
+   const recorded=r=>r?.[field]!=null?Number(r[field])/(name==='Ice'?20:1):alternate&&r?.[alternate]!=null&&density>0?Number(r[alternate])*(unit==='m³'?1000:1)/density:null;
+   const values=[...actual.values()].map(recorded).filter(v=>v!=null&&Number.isFinite(v));
+   let estimate=0,matched=0,days=0;
+   for(const [date,rows] of daily){
+    const volume=rows.reduce((s,r)=>s+Number(r.volume_m3),0),value=recorded(actual.get(date));
+    if(!totals.has(date)||Math.abs(volume-totals.get(date))>0.05||value==null)continue;
+    let q=0,known=true;
+    for(const r of rows){
+     const recipe=resolveDesignRecipe(r.mix,recipes?.[code]?.recipes||[]);
+     if(!recipe){known=false;break}
+     const item=recipe.materials.find(m=>m.material===name);
+     if(!item)continue;
+     const converted=designMaterialQuantity(item,name,p,recipes?.[code]);
+     if(converted==null){known=false;break}
+     q+=converted*Number(r.volume_m3);
+    }
+    if(known){estimate+=q;matched+=value;days++}
+   }
+   const total=values.length?values.reduce((a,b)=>a+b,0):null;
+   if(!(total>0||estimate>0||receipts.get(name)>0))continue;
+   html+='<tr>'+[name,unit,fmt(receipts.get(name)),days&&name!=='Ice'?fmt(estimate):'—',fmt(total),days&&name!=='Ice'?fmt(matched):'—',days&&name!=='Ice'?fmt(matched-estimate):'—',name==='Ice'?'—':days].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>';
+  }
+  html+='</tbody></table></div>';
+ }
+ root.insertAdjacentHTML('beforeend',html+'</section>');
+};function materialMeasure(name){
  const measures={
   Cement:['t','cement_t',1,0.001],
   Sand:['m³','sand_m3',1,null],
@@ -550,47 +594,23 @@ $('refresh').onclick=load;setInterval(load,30000);load();
  return '<section class="mat-panel"><h2>Material flow</h2><svg viewBox="0 0 660 132" role="img" aria-label="Warehouse receipts flow to the batching plant and then to concrete production" style="width:100%;max-width:780px;color:inherit"><g fill="none" stroke="#16836b" stroke-width="3" stroke-linejoin="round"><path d="M30 75V42l46-22 46 22v33z M45 75V48h62v27 M56 57h40 M56 66h40"/><path d="M257 75V26h24v49 M291 75V18h24v57 M251 75h70 M257 26q12-9 24 0 M291 18q12-9 24 0 M326 75V45h31v30"/><path d="M486 70h88V48h-27l-13-15h-38l-10 14z M547 48v22 M503 44l17-8 13 10-14 11z"/><circle cx="503" cy="74" r="7"/><circle cx="557" cy="74" r="7"/></g><g stroke="#c59837" stroke-width="4" fill="none"><path d="M143 49h74m-11-9 11 9-11 9 M375 49h74m-11-9 11 9-11 9"/></g><g fill="currentColor" font-size="15" text-anchor="middle"><text x="76" y="108">Warehouse</text><text x="305" y="108">Batching plant</text><text x="530" y="108">Concrete production</text></g></svg><p>Received materials → batching consumption → recorded concrete output.</p></section>';
 };window.mountSourceComparisons=function mountSourceComparisons(projects,recipes,mix,plant,pump,from='',to=''){
  const root=document.getElementById('view');if(!root)return;
- const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- const fmt=n=>n==null?'—':Number(n).toLocaleString('en-GB',{maximumFractionDigits:2});
- let html='<section class="mat-panel"><h2>Design versus consumption</h2><p>Theoretical consumption is mix volume × the design quantity per m³. Actual consumption comes from the daily production report. Differences use only days with complete production, design and consumption records. Water uses the report’s Total Water column for the design comparison.</p>';
- if(mix!=='all'||plant!=='all'||pump!=='all'){root.insertAdjacentHTML('beforeend',html+'<p>Select all mixes, plants and pump types for project-wide comparison.</p></section>');return}
- for(const [code,p] of projects){
-  const scope=designProductionScope(p,from,to),inRange=d=>(!scope.from||d>=scope.from)&&(!scope.to||d<=scope.to);
-  const actual=new Map((p.consumption||[]).filter(r=>inRange(r.date)).map(r=>[r.date,r]));
-  const totals=new Map((p.production||[]).map(r=>[r.date,Number(r.total)])),daily=new Map();
-  for(const r of p.mix_production||[])if(inRange(r.date)&&r.volume_m3>0){const a=daily.get(r.date)||[];a.push(r);daily.set(r.date,a)}
-  const names=['Cement','Sand','Aggregate 1','Aggregate 2','HPS','HPS+','WPL','CN','Slurry','Silica','Steel fiber','Polymer fiber','Regular fiber','Water','Ice'];
-  const receipts=warehouseMaterialRows([[code,p]],scope.from,scope.to).reduce((a,r)=>(a.set(r.name,r.totalIntake),a),new Map());
-  html+='<h3>'+esc(code)+'</h3><p>Reference '+esc(scope.from||'start')+' to '+esc(scope.to||'latest')+'</p><div style="overflow:auto"><table class="mat-table"><thead><tr><th>Material</th><th>Unit</th><th>Received total</th><th>Theoretically consumed</th><th>Actual consumed total</th><th>Actual on compared days</th><th>Difference (actual − theoretical)</th><th>Days compared</th></tr></thead><tbody>';
-  for(const name of names){
-   const [unit,field]=materialMeasure(name);
-   const alternate={'HPS':'hps_kg','HPS+':'hps_plus_kg',WPL:'wpl_kg',CN:'cn_kg',Sand:'sand_t','Aggregate 1':'agg1_t','Aggregate 2':'agg2_t'}[name];
-   const density=materialDensity(name,p,recipes?.[code]);
-   const recorded=r=>r?.[field]!=null?Number(r[field])/(name==='Ice'?20:1):alternate&&r?.[alternate]!=null&&density>0?Number(r[alternate])*(unit==='m³'?1000:1)/density:null;
-   const values=[...actual.values()].map(recorded).filter(v=>v!=null&&Number.isFinite(v));
-   let estimate=0,matched=0,days=0;
-   for(const [date,rows] of daily){
-    const volume=rows.reduce((s,r)=>s+Number(r.volume_m3),0),value=recorded(actual.get(date));
-    if(!totals.has(date)||Math.abs(volume-totals.get(date))>0.05||value==null)continue;
-    let q=0,known=true;
-    for(const r of rows){
-     const recipe=resolveDesignRecipe(r.mix,recipes?.[code]?.recipes||[]);
-     if(!recipe){known=false;break}
-     const item=recipe.materials.find(m=>m.material===name);
-     if(!item)continue;
-     const converted=designMaterialQuantity(item,name,p,recipes?.[code]);
-     if(converted==null){known=false;break}
-     q+=converted*Number(r.volume_m3);
-    }
-    if(known){estimate+=q;matched+=value;days++}
-   }
-   const total=values.length?values.reduce((a,b)=>a+b,0):null;
-   if(!(total>0||estimate>0||receipts.get(name)>0))continue;
-   html+='<tr>'+[name,unit,fmt(receipts.get(name)),days&&name!=='Ice'?fmt(estimate):'—',fmt(total),days&&name!=='Ice'?fmt(matched):'—',days&&name!=='Ice'?fmt(matched-estimate):'—',name==='Ice'?'—':days].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>';
+ const dates=projects.flatMap(([,p])=>[...(p.production||[]).filter(r=>r.total>0),...(p.mix_production||[]).filter(r=>r.volume_m3>0),...(p.consumption||[]).filter(r=>r.date)]);
+ const valid=dates.map(r=>r.date).filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+ const months=[...new Set(valid.map(d=>d.slice(0,7)))].sort().reverse();
+ let selected=window.designConsumptionPeriod||'all';if(selected!=='all'&&!months.includes(selected))selected='all';
+ root.insertAdjacentHTML('beforeend','<section class="mat-panel"><label>Design versus consumption period <select id="designConsumptionPeriod"><option value="all">Whole project timeline</option>'+months.map(m=>'<option value="'+m+'"'+(m===selected?' selected':'')+'>'+m+'</option>').join('')+'</select></label></section><div id="designConsumptionBody"></div>');
+ const body=document.getElementById('designConsumptionBody');
+ const draw=()=>{
+  body.innerHTML='';
+  let start=valid[0]||'',end=valid.at(-1)||'';
+  if(selected!=='all'){
+   const [year,month]=selected.split('-').map(Number);
+   start=selected+'-01';end=selected+'-'+String(new Date(Date.UTC(year,month,0)).getUTCDate()).padStart(2,'0');
   }
-  html+='</tbody></table></div>';
- }
- root.insertAdjacentHTML('beforeend',html+'</section>');
+  renderSourceComparisonData(projects,recipes,mix,plant,pump,start,end,body);
+ };
+ document.getElementById('designConsumptionPeriod').onchange=e=>{selected=e.target.value;window.designConsumptionPeriod=selected;draw()};
+ draw();
 };;window.mountMaterialDensities=function mountMaterialDensities(projects,recipes,from='',to=''){
  const root=document.getElementById('view');if(!root)return;
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

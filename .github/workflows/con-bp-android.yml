@@ -20,8 +20,10 @@ jobs:
           gradle-version: '8.9'
       - name: Prepare Android project
         run: |
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
-          python3 -m pip install --user Pillow
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)
+          "$SDKMANAGER" 'platforms;android-35' 'build-tools;35.0.0'
+          python3 -m venv .icon-venv
+          .icon-venv/bin/pip install Pillow
           mkdir -p con-bp/app/src/main/java/com/batchplant/conbp con-bp/app/src/main/res
           cd con-bp
           cat > settings.gradle <<'EOF'
@@ -125,7 +127,7 @@ jobs:
               }
           }
           EOF
-          python3 - <<'PY'
+          .icon-venv/bin/python - <<'PY'
           from PIL import Image
           from pathlib import Path
           image = Image.open('../exec-7c96d1f9-59fd-4932-bc57-487d8c020bbf.png').convert('RGB')

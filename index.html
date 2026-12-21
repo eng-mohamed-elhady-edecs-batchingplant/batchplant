@@ -492,7 +492,7 @@ $('refresh').onclick=load;setInterval(load,30000);load();
     const [field,factor]=fields[m],measured=actual.get(date)[field];if(measured==null||!Number.isFinite(Number(measured)))continue;
     let estimate=0,known=true;
     for(const [r,recipe] of mapped){
-     if(code==='CON-01'&&m==='HPS+'&&!normalizeMixName(r.mix).startsWith('C50/550'))continue;
+     if(code==='CON-01'&&m==='HPS+'&&normalizeMixName(r.mix).split(' ')[0]!=='C50/550')continue;
      if(!recipe){known=false;break}
      const item=recipe.materials.find(x=>x.material===m);
      if(!item){

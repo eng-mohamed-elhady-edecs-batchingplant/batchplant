@@ -11,6 +11,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -143,3 +145,28 @@ jobs:
           name: CON-BP-Android-test
           path: con-bp/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: Enable emulator on hosted runner
+        run: sudo setfacl -m u:$(whoami):rw /dev/kvm
+      - name: Verify CON BP on Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            adb install -r con-bp/app/build/outputs/apk/debug/app-debug.apk
+            adb shell am start -W -n com.batchplant.conbp/.MainActivity
+            for i in $(seq 1 60); do adb shell uiautomator dump /sdcard/window.xml >/dev/null 2>&1; if adb shell cat /sdcard/window.xml | grep -q 'Total concrete production'; then echo 'Dashboard production data visible'; break; fi; sleep 3; done
+            adb exec-out screencap -p > con-bp-android-screen.png
+            adb shell cat /sdcard/window.xml > con-bp-android-ui.xml
+            grep -q 'Total concrete production' con-bp-android-ui.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: CON-BP-Android-verification
+          path: |
+            con-bp-android-screen.png
+            con-bp-android-ui.xml
+          if-no-files-found: warn

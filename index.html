@@ -323,7 +323,7 @@ function render(){
    rows=projects.flatMap(([,d])=>d.production).filter(inRange).filter(r=>r[field]!=null).map(r=>({date:r.date,total:r[field]}));}
  }
  const months=monthlySeries(rows),total=sum(rows,'total'),days=new Set(rows.filter(r=>r.total>0).map(r=>r.date)).size;
- if(tab==='Design Mixes'){renderCosts(projects,inRange,mix,plant,pump,from,to);return}
+ if(tab==='Design Mixes'){renderCosts(projects,inRange,mix,plant,pump,from,to);window.mountDesignRecipes(projects,data.designRecipes,mix,from,to);return}
  if(tab==='Diesel'){
   if(!planningUnlocked||!privateAnalysis.showDiesel){$('view').innerHTML='';return}
   const results=projects.map(([code,d])=>({code,...analyzeDiesel((privateAnalysis.projects[code]?.diesel||[]).filter(inRange),(d.fleetDaily||[]).filter(inRange))}));
@@ -405,11 +405,39 @@ async function loadPrivate(){return;
 }
 $('refresh').onclick=load;setInterval(load,30000);load();
 
-</script><script>function warehouseMaterialRows(projects,from='',to='',grain='month'){
+</script><script>window.mountDesignRecipes=function mountDesignRecipes(projects,recipes,mix,from='',to=''){
+ const root=document.getElementById('view');if(!root)return;
+ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const fmt=n=>n==null?'—':Number(n).toLocaleString('en-GB',{maximumFractionDigits:3});
+ const densityPairs={'Sand':['sand_t','sand_m3'],'Aggregate 1':['agg1_t','agg1_m3'],'Aggregate 2':['agg2_t','agg2_m3']};
+ let html='<section class="mat-panel"><h2>Batch plant mix recipes</h2><p>Weights are from the latest design workbook, per m³ of concrete. Mass portions use the sum of recorded kg ingredients. Water in litres is shown separately.</p>';
+ for(const [code,p] of projects){
+  const src=recipes?.[code];if(!src){html+='<p>'+esc(code)+' · No design workbook available.</p>';continue}
+  html+='<h3>'+esc(code)+'</h3><p>Source: '+esc(src.source)+'</p>';
+  const list=src.recipes.filter(r=>mix==='all'||r.mix===mix);
+  const counts=new Map();for(const r of list)counts.set(r.mix,(counts.get(r.mix)||0)+1);const versions=new Map();
+  for(const r of list){
+   const version=(versions.get(r.mix)||0)+1;versions.set(r.mix,version);const ambiguous=counts.get(r.mix)>1;
+   const mass=r.materials.filter(m=>m.unit==='kg').reduce((s,m)=>s+m.quantity,0);
+   const vol=(p.mix_production||[]).filter(x=>x.mix===r.mix&&(!from||x.date>=from)&&(!to||x.date<=to)).reduce((s,x)=>s+(Number(x.volume_m3)||0),0);
+   html+='<details style="margin:10px 0;border:1px solid #78968a55;border-radius:10px;padding:12px"><summary style="cursor:pointer;font-weight:700">'+esc(r.mix)+(ambiguous?' · Recipe '+version:'')+' · '+fmt(vol)+' m³ produced</summary><div style="overflow:auto"><table class="mat-table"><thead><tr><th>Material</th><th>Per m³</th><th>Mass portion</th><th>Estimated quantity for selected production</th><th>Report density kg/m³</th></tr></thead><tbody>';
+   for(const m of r.materials){
+    if(m.quantity===0)continue;
+    const pair=densityPairs[m.material];let density=null;
+    if(pair){let t=0,v=0;for(const x of p.consumption||[]){if((from&&x.date<from)||(to&&x.date>to))continue;const a=Number(x[pair[0]]),b=Number(x[pair[1]]);if(a>0&&b>0){t+=a;v+=b}}if(v>0)density=t*1000/v}
+    html+='<tr>'+[m.material,fmt(m.quantity)+' '+m.unit,m.unit==='kg'&&mass?fmt(100*m.quantity/mass)+'%':'—',ambiguous?'Unassigned (multiple recipes)':fmt(m.quantity*vol)+' '+m.unit,fmt(density)].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>';
+   }
+   html+='</tbody></table></div></details>';
+  }
+  const dens=Object.entries(src.densities||{}).filter(([,v])=>v!=null).map(([k,v])=>esc(k)+': '+fmt(v)).join(' · ');
+  html+='<p>Design workbook density / conversion inputs as recorded: '+(dens||'—')+'. Workbook labels and scale may differ; confirm units before conversion. Report densities are calculated only where paired tonnes and m³ are recorded.</p>';
+ }
+ root.insertAdjacentHTML('beforeend',html+'</section>');
+};function warehouseMaterialRows(projects,from='',to='',grain='month'){
  const aliases={CEMENT:'Cement',SAND:'Sand',AGG1:'Aggregate 1',AGGREGATE1:'Aggregate 1',AGG2:'Aggregate 2',AGGREGATE2:'Aggregate 2',HPS:'HPS',HPSPLUS:'HPS+',WPL:'WPL',CN:'CN',SLURRY:'Slurry',SILICA:'Silica',SILICAFUME:'Silica fume',WATER:'Water',STEELFIBER:'Steel fiber',ICE:'Ice',ADDITIVES:'Additives'};
  const name=n=>aliases[String(n).toUpperCase().replace(/\+/g,'PLUS').replace(/[^A-Z0-9]/g,'')]||String(n).trim();
  const unit=u=>({l:'L',litre:'L',litres:'L',liter:'L',liters:'L',ton:'t',tons:'t',tonne:'t',tonnes:'t',t:'t',m3:'m³','m³':'m³',kg:'kg'}[String(u).toLowerCase()]||String(u||'unconfirmed'));
- const fields={cement_t:['Cement','t'],sand_m3:['Sand','m³'],agg1_m3:['Aggregate 1','m³'],agg2_m3:['Aggregate 2','m³'],hps_l:['HPS','L'],hps_plus_l:['HPS+','L'],wpl_l:['WPL','L'],cn_l:['CN','L'],slurry_l:['Slurry','L'],silica_l:['Silica','L'],water_m3:['Water','m³'],ice_kg:['Ice','kg'],steel_fiber_t:['Steel fiber','t']};
+ const fields={cement_t:['Cement','t'],sand_m3:['Sand','m³'],agg1_m3:['Aggregate 1','m³'],agg2_m3:['Aggregate 2','m³'],hps_l:['HPS','L'],hps_plus_l:['HPS+','L'],wpl_l:['WPL','L'],wpl_kg:['WPL','kg'],cn_l:['CN','L'],slurry_l:['Slurry','L'],silica_l:['Silica','L'],water_m3:['Water','m³'],ice_kg:['Ice','kg'],steel_fiber_t:['Steel fiber','t']};
  const result=[];
  for(const [project,p] of projects){
   const map=new Map(),get=(n,u)=>{n=name(n);if(n==='Ice'&&(!u||u==='unconfirmed'))u='kg';u=unit(u);if(project==='CON-01'&&n==='Steel fiber')return {intake:[],used:[],snap:[]};const key=project+'|'+n+'|'+u;if(!map.has(key))map.set(key,{key,project,name:n,unit:u,intake:[],used:[],snap:[]});return map.get(key)};

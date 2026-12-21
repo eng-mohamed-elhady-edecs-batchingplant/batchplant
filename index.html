@@ -419,7 +419,9 @@ $('refresh').onclick=load;setInterval(load,30000);load();
   for(const r of p.mix_production||[])if(inRange(r.date)&&r.volume_m3>0){const a=daily.get(r.date)||[];a.push(r);daily.set(r.date,a)}
   const names=['Cement','Sand','Aggregate 1','Aggregate 2','HPS','HPS+','WPL','CN','Slurry','Silica','Steel fiber','Polymer fiber','Regular fiber','Water','Ice'];
   const receipts=warehouseMaterialRows([[code,p]],scope.from,scope.to).reduce((a,r)=>(a.set(r.name,r.totalIntake),a),new Map());
-  html+='<h3>'+esc(code)+'</h3><p>Reference '+esc(scope.from||'start')+' to '+esc(scope.to||'latest')+'</p><div style="overflow:auto"><table class="mat-table"><thead><tr><th>Material</th><th>Unit</th><th>Received total</th><th>Theoretically consumed</th><th>Actual consumed total</th><th>Actual on compared days</th><th>Difference (actual − theoretical)</th><th>Days compared</th></tr></thead><tbody>';
+  const productionDays=[...totals].filter(([d,v])=>inRange(d)&&v>0).length;
+  const unmapped=[...new Set([...daily.values()].flat().filter(r=>!resolveDesignRecipe(r.mix,recipes?.[code]?.recipes||[])).map(r=>r.mix))];
+  html+='<h3>'+esc(code)+'</h3><p>Reference '+esc(scope.from||'start')+' to '+esc(scope.to||'latest')+' · '+productionDays+' producing days</p>'+(unmapped.length?'<p>Mixes without a matching design are excluded from theoretical comparisons: '+unmapped.map(esc).join(', ')+'.</p>':'')+'<div style="overflow:auto"><table class="mat-table"><thead><tr><th>Material</th><th>Unit</th><th>Received total</th><th>Theoretically consumed</th><th>Actual consumed total</th><th>Actual on compared days</th><th>Difference (actual − theoretical)</th><th>Days compared</th></tr></thead><tbody>';
   for(const name of names){
    const [unit,field]=materialMeasure(name);
    const alternate={'HPS':'hps_kg','HPS+':'hps_plus_kg',WPL:'wpl_kg',CN:'cn_kg',Sand:'sand_t','Aggregate 1':'agg1_t','Aggregate 2':'agg2_t'}[name];
@@ -594,7 +596,7 @@ $('refresh').onclick=load;setInterval(load,30000);load();
  return '<section class="mat-panel"><h2>Material flow</h2><svg viewBox="0 0 660 132" role="img" aria-label="Warehouse receipts flow to the batching plant and then to concrete production" style="width:100%;max-width:780px;color:inherit"><g fill="none" stroke="#16836b" stroke-width="3" stroke-linejoin="round"><path d="M30 75V42l46-22 46 22v33z M45 75V48h62v27 M56 57h40 M56 66h40"/><path d="M257 75V26h24v49 M291 75V18h24v57 M251 75h70 M257 26q12-9 24 0 M291 18q12-9 24 0 M326 75V45h31v30"/><path d="M486 70h88V48h-27l-13-15h-38l-10 14z M547 48v22 M503 44l17-8 13 10-14 11z"/><circle cx="503" cy="74" r="7"/><circle cx="557" cy="74" r="7"/></g><g stroke="#c59837" stroke-width="4" fill="none"><path d="M143 49h74m-11-9 11 9-11 9 M375 49h74m-11-9 11 9-11 9"/></g><g fill="currentColor" font-size="15" text-anchor="middle"><text x="76" y="108">Warehouse</text><text x="305" y="108">Batching plant</text><text x="530" y="108">Concrete production</text></g></svg><p>Received materials → batching consumption → recorded concrete output.</p></section>';
 };window.mountSourceComparisons=function mountSourceComparisons(projects,recipes,mix,plant,pump,from='',to=''){
  const root=document.getElementById('view');if(!root)return;
- const dates=projects.flatMap(([,p])=>[...(p.production||[]).filter(r=>r.total>0),...(p.mix_production||[]).filter(r=>r.volume_m3>0),...(p.consumption||[]).filter(r=>r.date)]);
+ const dates=projects.flatMap(([,p])=>[...(p.production||[]).filter(r=>r.total>0),...(p.mix_production||[]).filter(r=>r.volume_m3>0),...(p.consumption||[]).filter(r=>r.date),...(p.warehouse?.deliveries||[]),...(p.warehouse?.snapshots||[])]);
  const valid=dates.map(r=>r.date).filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
  const months=[...new Set(valid.map(d=>d.slice(0,7)))].sort().reverse();
  let selected=window.designConsumptionPeriod||'all';if(selected!=='all'&&!months.includes(selected))selected='all';

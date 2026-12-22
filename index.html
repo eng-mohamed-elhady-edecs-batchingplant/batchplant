@@ -180,6 +180,88 @@ function equipmentViewRows(project){
  return [...trucks,...rows];
 }
 
+function materialMeasure(name){
+ const measures={
+  Cement:['t','cement_t',1,0.001],
+  Sand:['m³','sand_m3',1,null],
+  'Aggregate 1':['m³','agg1_m3',1,null],
+  'Aggregate 2':['m³','agg2_m3',1,null],
+  Water:['m³','total_water_m3',1,0.001],
+  HPS:['L','hps_l',1,null],
+  'HPS+':['L','hps_plus_l',1,null],
+  WPL:['L','wpl_l',1,1],
+  CN:['L','cn_l',1,null],
+  Slurry:['L','slurry_l',1,null],
+  Silica:['L','silica_l',1,null],
+  'Steel fiber':['t','steel_fiber_t',1,0.001],
+  'Polymer fiber':['kg','polymer_fiber_kg',1,1],
+  'Regular fiber':['kg','regular_fiber_kg',1,1],
+  Ice:['blocks','ice_kg',1,0.05]
+ };
+ return measures[name]||null;
+}
+
+function materialDensity(name,project,design){
+ const pairs={
+  Sand:['sand_t','sand_m3',1000],
+  'Aggregate 1':['agg1_t','agg1_m3',1000],
+  'Aggregate 2':['agg2_t','agg2_m3',1000],
+  HPS:['hps_kg','hps_l',1],
+  'HPS+':['hps_plus_kg','hps_plus_l',1],
+  WPL:['wpl_kg','wpl_l',1], CN:['cn_kg','cn_l',1],
+  Slurry:['slurry_kg','slurry_l',1],Silica:['silica_kg','silica_l',1]
+ };
+ if(name==='WPL')return 1;
+ const pair=pairs[name];
+ if(pair){
+  let mass=0,volume=0;
+  for(const r of project.consumption||[])if(r[pair[0]]>0&&r[pair[1]]>0){
+   mass+=Number(r[pair[0]])*pair[2];volume+=Number(r[pair[1]]);
+  }
+  if(volume>0)return mass/volume;
+ }
+ const fallback=design?.densities?.[name]??(['HPS','HPS+'].includes(name)?design?.densities?.Admixture:null);
+ return fallback>0 ? Number(fallback)*(['Sand','Aggregate 1','Aggregate 2'].includes(name)?1000:1):null;
+}
+
+function designMaterialQuantity(item,name,project,design){
+ const measure=materialMeasure(name);
+ if(!measure||!item||!Number.isFinite(Number(item.quantity)))return null;
+ const [unit,,,direct]=measure,q=Number(item.quantity);
+ if(item.unit===unit)return q;
+ if(item.unit==='t'&&unit==='kg')return q*1000;
+ if(item.unit==='kg'&&direct!=null)return q*direct;
+ if(item.unit==='L'&&unit==='m³')return q/1000;
+ if(item.unit==='kg'&&(unit==='m³'||unit==='L')){
+  const density=materialDensity(name,project,design);
+  return density>0?q/density:null;
+ }
+ return null;
+}
+
+function normalizeMixName(value){
+ return String(value??'').toUpperCase().replace(/\s+/g,' ').replace(/\s*\/\s*/g,'/').trim();
+}
+function resolveDesignRecipe(name,recipes){
+ const key=normalizeMixName(name),base=s=>s.replace(/\s+(?:OPC|CEM\s*III(?:\s*A)?)$/,'').trim();
+ const exact=recipes.filter(r=>normalizeMixName(r.mix)===key);
+ const candidates=exact.length?exact:recipes.filter(r=>normalizeMixName(r.mix)===base(key));
+ const unique=new Map(candidates.map(r=>[JSON.stringify(r.materials),r]));
+ return unique.size===1?[...unique.values()][0]:null;
+}
+function designProductionScope(project,from='',to=''){
+ let latest='';for(const r of project.production||[])if(r.total>0&&r.date>latest)latest=r.date;
+ if(!latest)for(const r of project.mix_production||[])if(r.volume_m3>0&&r.date>latest)latest=r.date;
+ const month=latest.slice(0,7);
+ const start=from||(!to&&month?month+'-01':''),end=to||(!from&&month?month+'-31':'');
+ const volumes=new Map();
+ for(const r of project.mix_production||[]){
+  if((start&&r.date<start)||(end&&r.date>end)||!(r.volume_m3>0))continue;
+  const key=normalizeMixName(r.mix),old=volumes.get(key)||{mix:r.mix,volume:0};old.volume+=Number(r.volume_m3);volumes.set(key,old);
+ }
+ return {from:start,to:end,month,volumes:[...volumes.values()].filter(r=>r.volume>1).sort((a,b)=>b.volume-a.volume)};
+}
+
 function analyzeDiesel(rows,production=[]){
   const totals={intake:0,issue:0,consumption:0,stock:0},units=new Map();
   const canonical=x=>String(x||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
@@ -286,6 +368,30 @@ function renderCosts(projects,inRange,mix,plant,pump,from,to){
  $('scenarioInflation').onchange=e=>{scenarioInflation=Math.max(-90,Math.min(200,Number(e.target.value)||0));render()};
  $('scenarioEnergy').onchange=e=>{scenarioEnergy=Math.max(-90,Math.min(500,Number(e.target.value)||0));render()};
 }
+function renderProjectRecipes(projects,inRange,mix){
+ let html='';
+ for(const [code,project] of projects){
+  const design=project.designRecipes,volumes=new Map();
+  for(const r of project.mix_production||[])if(inRange(r)&&r.volume_m3>0&&(mix==='all'||r.mix===mix))
+   volumes.set(r.mix,(volumes.get(r.mix)||0)+Number(r.volume_m3));
+  html+='<h3>'+esc(code)+'</h3>';
+  for(const [name,volume] of [...volumes].sort((a,b)=>b[1]-a[1])){
+   if(volume<=1)continue;
+   const recipe=resolveDesignRecipe(name,design?.recipes||[]);
+   html+='<details class="analysis-note"><summary>'+esc(name)+' · '+fmt(volume)+' m³</summary>';
+   if(!recipe){html+='<p>Official recipe awaiting confirmation.</p></details>';continue}
+   html+='<div class="viz-table"><table><thead><tr><th>Material</th><th>Per m³</th><th>Selected production total</th></tr></thead><tbody>';
+   for(const m of recipe.materials){
+    if(!(m.quantity>0))continue;
+    const measure=materialMeasure(m.material),converted=designMaterialQuantity(m,m.material,project,design);
+    const quantity=converted==null?m.quantity:converted,unit=converted==null?m.unit:measure[0];
+    html+='<tr><td>'+esc(m.material)+'</td><td>'+fmt(quantity)+' '+esc(unit)+'</td><td>'+fmt(quantity*volume)+' '+esc(unit)+'</td></tr>';
+   }
+   html+='</tbody></table></div></details>';
+  }
+ }
+ $('view').insertAdjacentHTML('afterbegin',card('Project mix designs',html));
+}
 function render(){
  if(!data)return;
  const projects=projectRows(),from=$('from').value,to=$('to').value,plant=$('plant').value,pump=$('pump').value;
@@ -324,7 +430,7 @@ function render(){
    rows=projects.flatMap(([,d])=>d.production).filter(inRange).filter(r=>r[field]!=null).map(r=>({date:r.date,total:r[field]}));}
  }
  const months=monthlySeries(rows),total=sum(rows,'total'),days=new Set(rows.filter(r=>r.total>0).map(r=>r.date)).size;
- if(tab==='Design Mixes'){renderCosts(projects,inRange,mix,plant,pump,from,to);window.mountDesignRecipes(projects,data.designRecipes,mix,from,to);window.mountMaterialDensities(projects,data.designRecipes,from,to);window.mountSourceComparisons(projects,data.designRecipes,mix,plant,pump,from,to);window.mountMaterialIntakeCheck(projects,from,to);return}
+ if(tab==='Design Mixes'){renderCosts(projects,inRange,mix,plant,pump,from,to);renderProjectRecipes(projects,inRange,mix);return}
  if(tab==='Diesel'){
   if(!planningUnlocked||!privateAnalysis.showDiesel){$('view').innerHTML='';return}
   const results=projects.map(([code,d])=>({code,...analyzeDiesel((privateAnalysis.projects[code]?.diesel||[]).filter(inRange),(d.fleetDaily||[]).filter(inRange))}));
@@ -487,7 +593,7 @@ $('refresh').onclick=load;setInterval(load,30000);load();
   }
   if(volume>0)return mass/volume;
  }
- const fallback=design?.densities?.[name];
+ const fallback=design?.densities?.[name]??(['HPS','HPS+'].includes(name)?design?.densities?.Admixture:null);
  return fallback>0 ? Number(fallback)*(['Sand','Aggregate 1','Aggregate 2'].includes(name)?1000:1):null;
 };function designMaterialQuantity(item,name,project,design){
  const measure=materialMeasure(name);

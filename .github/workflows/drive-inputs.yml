@@ -1,0 +1,39 @@
+name: Check Google Drive project inputs
+on:
+  schedule:
+    - cron: '19,49 * * * *'
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/drive-inputs.yml']
+permissions: {}
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check anonymous access to the two project folders
+        run: |
+          python3 - <<'PY'
+          import re, html, urllib.request, time
+          from collections import deque
+          for project, root in [('CON-01','1BAJjakxs3VkvDhTQsI6kZyFWDz0fM3yK'),('CON-02','16EWcGBscYeUvKolCNZb2lhd4AjMBfkQj')]:
+              pending=deque([root]); seen=set(); files=set()
+              while pending:
+                  folder=pending.popleft()
+                  if folder in seen: continue
+                  seen.add(folder)
+                  for attempt in range(3):
+                      try:
+                          with urllib.request.urlopen('https://drive.google.com/drive/folders/'+folder+'?hl=en', timeout=40) as res: page=res.read().decode()
+                          break
+                      except OSError:
+                          if attempt==2: raise
+                          time.sleep(2**attempt)
+                  rows=re.findall(r'<tr\b[^>]*data-id="([\w-]+)"[^>]*>(.*?)</tr>',page,re.S)
+                  for ident,row in rows:
+                      labels=' '.join(html.unescape(x) for x in re.findall(r'(?:aria-label|data-tooltip)="([^"]+)"',row))
+                      if re.search(r'\b(?:shared )?folder\b',labels,re.I): pending.append(ident)
+                      elif re.search(r'\.xls[xm]\b',labels,re.I): files.add(ident)
+              if not files: raise SystemExit(project+' has no visible workbooks')
+              print(project,len(seen),'folders;',len(files),'visible Excel files')
+          PY

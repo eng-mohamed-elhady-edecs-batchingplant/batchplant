@@ -37,3 +37,32 @@ jobs:
               if not files: raise SystemExit(project+' has no visible workbooks')
               print(project,len(seen),'folders;',len(files),'visible Excel files')
           PY
+
+      - name: Verify Excel downloads from each project
+        env:
+          DRIVE_API_KEY: ${{ secrets.DRIVE_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, json, urllib.request, urllib.parse, io, zipfile
+          def read(path, params):
+              url = 'https://www.googleapis.com/drive/v3/files' + path + '?' + urllib.parse.urlencode(params)
+              req = urllib.request.Request(url, headers={'X-Goog-Api-Key': os.environ['DRIVE_API_KEY']})
+              with urllib.request.urlopen(req, timeout=90) as res: return res.read()
+          def verify(root):
+              folders = [root]
+              while folders:
+                  query = {'q': "'" + folders.pop() + "' in parents and trashed = false", 'pageSize': 1000, 'fields':'nextPageToken,files(id,name,mimeType)'}
+                  while True:
+                      page = json.loads(read('', query))
+                      for item in page['files']:
+                          if item['mimeType'].endswith('.folder'): folders.append(item['id'])
+                          elif item['name'].lower().endswith('.xlsx') and not item['name'].startswith('~$'):
+                              with zipfile.ZipFile(io.BytesIO(read('/'+item['id'], {'alt':'media'}))) as book: book.getinfo('xl/workbook.xml')
+                              return
+                      if not page.get('nextPageToken'): break
+                      query['pageToken'] = page['nextPageToken']
+              raise ValueError('No readable workbook')
+          for project, root in [('CON-01','1BAJjakxs3VkvDhTQsI6kZyFWDz0fM3yK'),('CON-02','16EWcGBscYeUvKolCNZb2lhd4AjMBfkQj')]:
+              verify(root)
+              print(project, 'Excel workbook verified')
+          PY
